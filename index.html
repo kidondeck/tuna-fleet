@@ -101,7 +101,7 @@ footer{text-align:center;font-size:11px;color:#aeaeb2;margin-top:18px;line-heigh
 
 <!-- 数据页 -->
 <div id="appView" class="hidden">
-  <div class="topbar"><span id="whoami" style="font-size:12px;color:#8e8e93;margin-right:10px"></span><button onclick="signOut()">退出登录</button></div>
+  <div class="topbar"><span id="whoami" style="font-size:12px;color:#8e8e93;margin-right:10px"></span><button id="adminBtn" class="hidden" style="margin-right:12px" onclick="openAdmin()">⚙️ 用户管理</button><button onclick="signOut()">退出登录</button></div>
   <header>
     <div class="header-inner">
       <h1>金枪鱼围网船队速查</h1>
@@ -144,6 +144,16 @@ footer{text-align:center;font-size:11px;color:#aeaeb2;margin-top:18px;line-heigh
   <div class="center-note">✅ 注册成功！<br>你的账号正在等待管理员审批，审批通过后即可查看船队数据。<br><br>你的注册邮箱：<b id="pendingEmail"></b><br>如邮箱有误，请联系管理员修改<br><br><button class="btn secondary" style="max-width:200px;margin:0 auto" onclick="signOut()">退出</button></div>
 </div>
 
+<!-- 管理员：用户审批 -->
+<div id="adminView" class="hidden">
+  <div class="topbar"><button onclick="init()">← 返回数据页</button><button onclick="signOut()">退出登录</button></div>
+  <div class="auth-card" style="max-width:520px;margin:16px auto">
+    <h2>用户审批</h2>
+    <div class="tip">新注册用户默认看不到数据，点"通过"后对方刷新即可查看</div>
+    <div id="userList"></div>
+  </div>
+</div>
+
 <script>
 /* ===== 配置：部署时填入 Supabase 项目信息 ===== */
 const SUPABASE_URL = "https://wegeqbehcqaalschdmlv.supabase.co";
@@ -154,7 +164,7 @@ const VOYAGE_MONTHS = 24;
 const MONTHS = ["1","2","3","4","5","6","7","8","9","10","11","12"];
 const sb = supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
 
-function show(id){ ["authView","appView","pendingView"].forEach(v=>document.getElementById(v).classList.toggle("hidden", v!==id)); }
+function show(id){ ["authView","appView","pendingView","adminView"].forEach(v=>document.getElementById(v).classList.toggle("hidden", v!==id)); }
 function showPending(email){ document.getElementById("pendingEmail").textContent = email||""; show("pendingView"); }
 function msg(t, ok){ const m=document.getElementById("authMsg"); m.textContent=t; m.className="msg "+(ok?"ok":"err"); }
 
@@ -182,6 +192,35 @@ async function init(){
   if(error || !data){ showPending(session.user.email); return; }   /* RLS 拦截 = 未审批 */
   render(data.payload);
   show("appView");
+  /* 管理员显示"用户管理"入口 */
+  const {data:prof} = await sb.from("profiles").select("is_admin").eq("id", session.user.id).single();
+  document.getElementById("adminBtn").classList.toggle("hidden", !(prof && prof.is_admin));
+}
+
+/* ---- 管理员：用户审批 ---- */
+async function openAdmin(){
+  show("adminView");
+  document.getElementById("userList").innerHTML = "<div style='text-align:center;color:#8e8e93;padding:20px'>加载中…</div>";
+  const {data, error} = await sb.from("profiles").select("id,email,approved,is_admin,created_at").order("created_at");
+  if(error){ document.getElementById("userList").innerHTML = "加载失败：" + error.message; return; }
+  const pending = (data||[]).filter(u=>!u.approved).length;
+  document.getElementById("userList").innerHTML =
+    (pending ? `<div style="font-size:13px;color:#c98a00;margin-bottom:10px">${pending} 个账号待审批</div>` : "") +
+    (data||[]).map(u=>`
+      <div style="display:flex;align-items:center;gap:8px;padding:12px 0;border-bottom:1px solid #f0f0f2">
+        <div style="flex:1;min-width:0">
+          <div style="font-size:14px;word-break:break-all">${esc(u.email)}${u.is_admin?' <span class="badge active">管理员</span>':''}</div>
+          <div style="font-size:11px;color:#aeaeb2;margin-top:3px">注册于 ${(u.created_at||'').slice(0,10)}</div>
+        </div>
+        ${u.approved
+          ? `<span class="badge active">已通过</span>${u.is_admin?'':`<button class="btn secondary" style="width:auto;padding:6px 12px;font-size:12px;margin:0" onclick="setApproved('${u.id}',false)">收回权限</button>`}`
+          : `<button class="btn" style="width:auto;padding:8px 16px;font-size:13px" onclick="setApproved('${u.id}',true)">通过</button>`}
+      </div>`).join("");
+}
+async function setApproved(id, val){
+  const {error} = await sb.from("profiles").update({approved: val}).eq("id", id);
+  if(error){ alert("操作失败：" + error.message); return; }
+  openAdmin();
 }
 
 /* ---- 航次推算（与 Mac 端 make_snapshot.py 同规则） ---- */
